@@ -15,6 +15,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import wifi_core  # noqa: E402
+from wifi_core import tr  # noqa: E402
 
 
 @dataclass
@@ -27,10 +28,11 @@ class ParsedCommand:
     notify: bool = False
     json_output: bool = False
     event: str = ""
+    lang: str = ""
 
 
-HELP_TEXT = """Использование:
-  wifi                              Запустить интерактивный TUI
+HELP_TEXT_RU = """Использование:
+  wifi [--lang ru|en]               Запустить интерактивный TUI
   wifi main <адаптер> [--force]     Сделать адаптер основным (второй -> unmanaged)
   wifi <адаптер> main [--force]     Алиас для `wifi main <адаптер>`
   wifi toggle [--force]             Переключить основной адаптер туда-обратно
@@ -38,6 +40,13 @@ HELP_TEXT = """Использование:
   wifi on <адаптер> [--force]       Включить управление NetworkManager на адаптере
   wifi off <адаптер>                Отключить адаптер и перевести в unmanaged
   wifi apply-saved --event <e>      Служебная команда (boot | add | remove)
+
+Флаги:
+  --lang <ru|en>                    Принудительно выбрать язык интерфейса
+  -f, --force                       Игнорировать блокировки monitor/AP/утилит
+  --notify / --no-notify            Включить или отключить системное уведомление
+  --json                            Вывод `status` в формате JSON
+  -h, --help                        Показать эту справку
 
 Адаптеры:
   wifi0 | wlan0 | internal | builtin   Встроенный адаптер (PCI/SDIO)
@@ -52,25 +61,61 @@ HELP_TEXT = """Использование:
   wifi status
 """
 
+HELP_TEXT_EN = """Usage:
+  wifi [--lang en|ru]               Launch interactive TUI
+  wifi main <adapter> [--force]     Set primary adapter (others -> unmanaged)
+  wifi <adapter> main [--force]     Alias for `wifi main <adapter>`
+  wifi toggle [--force]             Toggle primary adapter back and forth
+  wifi status [--json]              Show adapter states and saved preference
+  wifi on <adapter> [--force]       Enable NetworkManager control on adapter
+  wifi off <adapter>                Disconnect adapter and set it to unmanaged
+  wifi apply-saved --event <e>      Internal hook command (boot | add | remove)
+
+Options:
+  --lang <en|ru>                    Override UI language
+  -f, --force                       Override monitor/AP/tool conflict locks
+  --notify / --no-notify            Enable or disable desktop notifications
+  --json                            Output `status` as JSON
+  -h, --help                        Show this help message
+
+Adapters:
+  wifi0 | wlan0 | internal | builtin   Built-in adapter (PCI/SDIO)
+  wifi1 | wlan1 | external | usb       External USB adapter
+  <iface_name>                         Any interface name (e.g. wlp3s0, wlx...)
+
+Examples:
+  wifi main wifi1
+  wifi wifi1 main
+  wifi wifi0 main
+  wifi toggle
+  wifi status
+"""
+
+
+def get_help_text() -> str:
+    """Return CLI help text in the active UI language."""
+    return HELP_TEXT_RU if wifi_core.get_lang() == "ru" else HELP_TEXT_EN
+
 
 def parse_cli_args(argv: list[str]) -> ParsedCommand:
     """Parse CLI arguments, supporting both `wifi main wlan1` and `wifi wlan1 main`."""
     if not argv:
         return ParsedCommand(action="tui")
 
-    if any(a in ("-h", "--help") for a in argv):
-        return ParsedCommand(action="help")
-
     force = False
     notify: bool | None = None
     json_output = False
+    show_help = False
     event = ""
+    lang = ""
     positional: list[str] = []
 
     i = 0
     while i < len(argv):
         arg = argv[i]
-        if arg in ("-f", "--force"):
+        if arg in ("-h", "--help"):
+            show_help = True
+        elif arg in ("-f", "--force"):
             force = True
         elif arg == "--notify":
             notify = True
@@ -80,19 +125,54 @@ def parse_cli_args(argv: list[str]) -> ParsedCommand:
             json_output = True
         elif arg == "--event":
             if i + 1 >= len(argv):
-                raise ValueError("Флаг --event требует значение (boot | add | remove)")
+                raise ValueError(
+                    tr(
+                        "Флаг --event требует значение (boot | add | remove)",
+                        "Flag --event requires a value (boot | add | remove)",
+                    )
+                )
             event = argv[i + 1]
             i += 1
         elif arg.startswith("--event="):
             event = arg.split("=", 1)[1]
+        elif arg == "--lang":
+            if i + 1 >= len(argv):
+                raise ValueError(
+                    tr(
+                        "Флаг --lang требует значение (en | ru)",
+                        "Flag --lang requires a value (en | ru)",
+                    )
+                )
+            lang = argv[i + 1].strip().lower()
+            i += 1
+        elif arg.startswith("--lang="):
+            lang = arg.split("=", 1)[1].strip().lower()
         elif arg.startswith("-"):
-            raise ValueError(f"Неизвестный флаг: {arg}")
+            raise ValueError(tr(f"Неизвестный флаг: {arg}", f"Unknown flag: {arg}"))
         else:
             positional.append(arg)
         i += 1
 
+    if lang and lang not in ("en", "ru"):
+        raise ValueError(
+            tr(
+                f"Неподдерживаемый язык: {lang}. Доступны: en, ru.",
+                f"Unsupported language: {lang}. Supported: en, ru.",
+            )
+        )
+
+    if show_help:
+        return ParsedCommand(action="help", lang=lang)
+
     if not positional:
-        raise ValueError("Не указана команда. Используйте `wifi --help`.")
+        if lang and not force and not json_output and notify is None and not event:
+            return ParsedCommand(action="tui", lang=lang)
+        raise ValueError(
+            tr(
+                "Не указана команда. Используйте `wifi --help`.",
+                "No command specified. Use `wifi --help`.",
+            )
+        )
 
     cmd = positional[0].lower()
 
@@ -102,43 +182,76 @@ def parse_cli_args(argv: list[str]) -> ParsedCommand:
             target=positional[0],
             force=force,
             notify=bool(notify) if notify is not None else False,
+            lang=lang,
         )
 
     if cmd == "main":
         if len(positional) != 2:
-            raise ValueError("Использование: wifi main <wifi0|wifi1|internal|external>")
+            raise ValueError(
+                tr(
+                    "Использование: wifi main <wifi0|wifi1|internal|external>",
+                    "Usage: wifi main <wifi0|wifi1|internal|external>",
+                )
+            )
         return ParsedCommand(
             action="main",
             target=positional[1],
             force=force,
             notify=bool(notify) if notify is not None else False,
+            lang=lang,
         )
 
     if cmd == "toggle":
         if len(positional) != 1:
-            raise ValueError("Команда `wifi toggle` не принимает позиционных аргументов")
+            raise ValueError(
+                tr(
+                    "Команда `wifi toggle` не принимает позиционных аргументов",
+                    "`wifi toggle` does not take positional arguments",
+                )
+            )
         return ParsedCommand(
             action="toggle",
             force=force,
             notify=True if notify is None else notify,
+            lang=lang,
         )
 
     if cmd == "status":
         if len(positional) != 1:
-            raise ValueError("Команда `wifi status` не принимает позиционных аргументов")
-        return ParsedCommand(action="status", json_output=json_output)
+            raise ValueError(
+                tr(
+                    "Команда `wifi status` не принимает позиционных аргументов",
+                    "`wifi status` does not take positional arguments",
+                )
+            )
+        return ParsedCommand(action="status", json_output=json_output, lang=lang)
 
     if cmd in ("on", "off"):
         if len(positional) != 2:
-            raise ValueError(f"Использование: wifi {cmd} <wifi0|wifi1|internal|external>")
-        return ParsedCommand(action=cmd, target=positional[1], force=force)
+            raise ValueError(
+                tr(
+                    f"Использование: wifi {cmd} <wifi0|wifi1|internal|external>",
+                    f"Usage: wifi {cmd} <wifi0|wifi1|internal|external>",
+                )
+            )
+        return ParsedCommand(action=cmd, target=positional[1], force=force, lang=lang)
 
     if cmd == "apply-saved":
         if event not in ("boot", "add", "remove"):
-            raise ValueError("Использование: wifi apply-saved --event <boot|add|remove>")
-        return ParsedCommand(action="apply-saved", event=event)
+            raise ValueError(
+                tr(
+                    "Использование: wifi apply-saved --event <boot|add|remove>",
+                    "Usage: wifi apply-saved --event <boot|add|remove>",
+                )
+            )
+        return ParsedCommand(action="apply-saved", event=event, lang=lang)
 
-    raise ValueError(f"Неизвестная команда: {' '.join(positional)}. Используйте `wifi --help`.")
+    raise ValueError(
+        tr(
+            f"Неизвестная команда: {' '.join(positional)}. Используйте `wifi --help`.",
+            f"Unknown command: {' '.join(positional)}. Use `wifi --help`.",
+        )
+    )
 
 
 def _active_main_name(adapters: list[wifi_core.AdapterInfo]) -> str:
@@ -169,20 +282,24 @@ def print_status(json_output: bool = False) -> int:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
 
-    pref_label = "внешний (external)" if preferred == "external" else "встроенный (internal)"
-    print(f"Сохранённый основной выбор: {pref_label}")
+    pref_label = (
+        tr("внешний (external)", "external")
+        if preferred == "external"
+        else tr("встроенный (internal)", "internal")
+    )
+    print(tr(f"Сохранённый основной выбор: {pref_label}", f"Saved primary preference: {pref_label}"))
     if not adapters:
-        print("Wi-Fi адаптеры не обнаружены.")
+        print(tr("Wi-Fi адаптеры не обнаружены.", "No Wi-Fi adapters detected."))
         return 0
 
     for a in adapters:
         badges: list[str] = []
         if a.name == active_main:
-            badges.append("ОСНОВНОЙ")
+            badges.append(tr("ОСНОВНОЙ", "PRIMARY"))
         elif a.managed:
             badges.append("MANAGED")
         if a.role == preferred:
-            badges.append("СОХРАНЁН")
+            badges.append(tr("СОХРАНЁН", "SAVED"))
         if not a.managed:
             badges.append("UNMANAGED")
         if a.iw_type and a.iw_type.lower() in ("monitor", "ap"):
@@ -191,11 +308,31 @@ def print_status(json_output: bool = False) -> int:
         badge_str = f" [{' | '.join(badges)}]" if badges else ""
         desc = a.product or a.driver or a.bus or "Wi-Fi"
         print(f"\n{a.name} ({a.role}){badge_str} — {desc}")
-        print(f"  Драйвер : {a.driver or '—'} | Шина: {a.bus or '—'} | Постоянный MAC: {a.perm_mac or '—'}")
-        print(f"  Режим   : iw={a.iw_type or '—'} | NM={a.nm_state or '—'}")
+        print(
+            tr(
+                f"  Драйвер : {a.driver or '—'} | Шина: {a.bus or '—'} | Постоянный MAC: {a.perm_mac or '—'}",
+                f"  Driver  : {a.driver or '—'} | Bus: {a.bus or '—'} | Permanent MAC: {a.perm_mac or '—'}",
+            )
+        )
+        print(
+            tr(
+                f"  Режим   : iw={a.iw_type or '—'} | NM={a.nm_state or '—'}",
+                f"  Mode    : iw={a.iw_type or '—'} | NM={a.nm_state or '—'}",
+            )
+        )
         net_str = a.ssid or a.connection or "—"
-        print(f"  Сеть    : {net_str} | Сигнал: {a.signal_dbm or '—'} | Частота: {a.freq or '—'}")
-        print(f"  IPv4    : {a.ip4 or '—'} | Шлюз: {a.gateway or '—'} | Метрика: {a.metric or '—'}")
+        print(
+            tr(
+                f"  Сеть    : {net_str} | Сигнал: {a.signal_dbm or '—'} | Частота: {a.freq or '—'}",
+                f"  Network : {net_str} | Signal: {a.signal_dbm or '—'} | Freq: {a.freq or '—'}",
+            )
+        )
+        print(
+            tr(
+                f"  IPv4    : {a.ip4 or '—'} | Шлюз: {a.gateway or '—'} | Метрика: {a.metric or '—'}",
+                f"  IPv4    : {a.ip4 or '—'} | Gateway: {a.gateway or '—'} | Metric: {a.metric or '—'}",
+            )
+        )
 
     return 0
 
@@ -239,23 +376,46 @@ def choose_network_tui(stdscr: curses.window, iface: str) -> str:
     """Interactive network picker for the selected interface; returns status summary."""
     h, w = stdscr.getmaxyx()
     stdscr.erase()
-    stdscr.addnstr(0, 0, f"Сканирование сетей на {iface}...", w - 1, curses.A_BOLD)
+    stdscr.addnstr(
+        0,
+        0,
+        tr(f"Сканирование сетей на {iface}...", f"Scanning networks on {iface}..."),
+        w - 1,
+        curses.A_BOLD,
+    )
     stdscr.refresh()
 
     networks = wifi_core.scan_networks(iface, rescan=True)
     if not networks:
-        stdscr.addnstr(2, 0, "Сети не найдены. Нажмите любую клавишу...", w - 1)
+        stdscr.addnstr(
+            2,
+            0,
+            tr(
+                "Сети не найдены. Нажмите любую клавишу...",
+                "No networks found. Press any key...",
+            ),
+            w - 1,
+        )
         stdscr.getch()
-        return f"Сети не найдены ({iface})"
+        return tr(f"Сети не найдены ({iface})", f"No networks found ({iface})")
 
     idx = 0
     offset = 0
-    status_msg = "Enter: подключиться | r: пересканировать | Esc/q: назад"
+    status_msg = tr(
+        "Enter: подключиться | r: пересканировать | Esc/q: назад",
+        "Enter: connect | r: rescan | Esc/q: back",
+    )
 
     while True:
         h, w = stdscr.getmaxyx()
         stdscr.erase()
-        stdscr.addnstr(0, 0, f"Доступные Wi-Fi сети ({iface})", w - 1, curses.A_BOLD)
+        stdscr.addnstr(
+            0,
+            0,
+            tr(f"Доступные Wi-Fi сети ({iface})", f"Available Wi-Fi networks ({iface})"),
+            w - 1,
+            curses.A_BOLD,
+        )
 
         list_height = max(1, h - 4)
         if idx < offset:
@@ -275,40 +435,66 @@ def choose_network_tui(stdscr: curses.window, iface: str) -> str:
 
         key = stdscr.getch()
         if key in (ord("q"), 27):
-            return f"Обновлено ({iface})"
+            return tr(f"Обновлено ({iface})", f"Refreshed ({iface})")
         if key in (curses.KEY_UP, ord("k")):
             idx = max(0, idx - 1)
         elif key in (curses.KEY_DOWN, ord("j")):
             idx = min(len(networks) - 1, idx + 1)
         elif key == ord("r"):
-            stdscr.addnstr(h - 1, 0, "Сканирование...", w - 1, curses.A_BOLD)
+            stdscr.addnstr(h - 1, 0, tr("Сканирование...", "Scanning..."), w - 1, curses.A_BOLD)
             stdscr.refresh()
             networks = wifi_core.scan_networks(iface, rescan=True)
             idx = min(idx, max(0, len(networks) - 1))
         elif key in (10, 13, curses.KEY_ENTER):
             target = networks[idx]
-            stdscr.addnstr(h - 1, 0, f"Подключение к {target.ssid}...", w - 1, curses.A_BOLD)
+            stdscr.addnstr(
+                h - 1,
+                0,
+                tr(f"Подключение к {target.ssid}...", f"Connecting to {target.ssid}..."),
+                w - 1,
+                curses.A_BOLD,
+            )
             stdscr.refresh()
             ok, msg = wifi_core.connect_network(iface, target.ssid, security=target.security)
             if ok:
-                return f"Подключено к {target.ssid} ({iface})"
+                return tr(
+                    f"Подключено к {target.ssid} ({iface})",
+                    f"Connected to {target.ssid} ({iface})",
+                )
 
             if msg == "NEEDS_PASSWORD" or target.security != "OPEN":
                 password = prompt_input(
-                    stdscr, f"Пароль для {target.ssid} (Esc отмена): ", secret=True
+                    stdscr,
+                    tr(
+                        f"Пароль для {target.ssid} (Esc отмена): ",
+                        f"Password for {target.ssid} (Esc to cancel): ",
+                    ),
+                    secret=True,
                 )
                 if password is None:
-                    status_msg = "Отменено"
+                    status_msg = tr("Отменено", "Cancelled")
                     continue
-                stdscr.addnstr(h - 1, 0, f"Подключение к {target.ssid}...", w - 1, curses.A_BOLD)
+                stdscr.addnstr(
+                    h - 1,
+                    0,
+                    tr(f"Подключение к {target.ssid}...", f"Connecting to {target.ssid}..."),
+                    w - 1,
+                    curses.A_BOLD,
+                )
                 stdscr.refresh()
                 ok, msg = wifi_core.connect_network(
                     iface, target.ssid, password=password, security=target.security
                 )
                 if ok:
-                    return f"Подключено к {target.ssid} ({iface})"
+                    return tr(
+                        f"Подключено к {target.ssid} ({iface})",
+                        f"Connected to {target.ssid} ({iface})",
+                    )
 
-            status_msg = f"Ошибка: {msg or 'не удалось подключиться'}"
+            status_msg = tr(
+                f"Ошибка: {msg or 'не удалось подключиться'}",
+                f"Error: {msg or 'connection failed'}",
+            )
 
 
 def draw_main(stdscr: curses.window) -> None:
@@ -322,7 +508,7 @@ def draw_main(stdscr: curses.window) -> None:
         curses.init_pair(3, curses.COLOR_CYAN, -1)
 
     selected = 0
-    status_msg = "Готово"
+    status_msg = tr("Готово", "Ready")
 
     while True:
         adapters = wifi_core.discover_adapters(detailed=True)
@@ -334,12 +520,20 @@ def draw_main(stdscr: curses.window) -> None:
         h, w = stdscr.getmaxyx()
         stdscr.erase()
 
-        title = f" Dual Wi-Fi Manager  |  Сохранён: {preferred} "
+        title = tr(
+            f" Dual Wi-Fi Manager  |  Сохранён: {preferred} ",
+            f" Dual Wi-Fi Manager  |  Saved: {preferred} ",
+        )
         stdscr.addnstr(0, 0, title, w - 1, curses.A_BOLD | curses.color_pair(3))
 
         row = 2
         if not adapters:
-            stdscr.addnstr(row, 0, "Wi-Fi интерфейсы не найдены.", w - 1)
+            stdscr.addnstr(
+                row,
+                0,
+                tr("Wi-Fi интерфейсы не найдены.", "No Wi-Fi interfaces found."),
+                w - 1,
+            )
         else:
             for idx, iface in enumerate(adapters):
                 if row >= h - 3:
@@ -347,9 +541,9 @@ def draw_main(stdscr: curses.window) -> None:
                 is_sel = idx == selected
                 badges: list[str] = []
                 if iface.name == active_main:
-                    badges.append("ОСНОВНОЙ")
+                    badges.append(tr("ОСНОВНОЙ", "PRIMARY"))
                 if iface.role == preferred:
-                    badges.append("СОХРАНЁН")
+                    badges.append(tr("СОХРАНЁН", "SAVED"))
                 if not iface.managed:
                     badges.append("unmanaged")
                 if iface.iw_type and iface.iw_type.lower() in ("monitor", "ap"):
@@ -365,20 +559,27 @@ def draw_main(stdscr: curses.window) -> None:
                 row += 1
 
                 lines = [
-                    (
+                    tr(
                         f"    Состояние : {iface.nm_state or '—'} (iw: {iface.iw_type or '—'}) | "
-                        f"Сеть: {iface.ssid or iface.connection or '—'} | IP4: {iface.connectivity or '—'}"
+                        f"Сеть: {iface.ssid or iface.connection or '—'} | IP4: {iface.connectivity or '—'}",
+                        f"    State     : {iface.nm_state or '—'} (iw: {iface.iw_type or '—'}) | "
+                        f"Network: {iface.ssid or iface.connection or '—'} | IP4: {iface.connectivity or '—'}",
                     ),
-                    (
+                    tr(
                         f"    Сигнал    : {iface.signal_dbm or '—'} | Частота: {iface.freq or '—'} | "
-                        f"Скорость: {iface.bitrate or '—'}"
+                        f"Скорость: {iface.bitrate or '—'}",
+                        f"    Signal    : {iface.signal_dbm or '—'} | Freq: {iface.freq or '—'} | "
+                        f"Rate: {iface.bitrate or '—'}",
                     ),
-                    (
+                    tr(
                         f"    Сеть/IP   : {iface.ip4 or '—'} | Шлюз: {iface.gateway or '—'} | "
-                        f"Метрика: {iface.metric or '—'}"
+                        f"Метрика: {iface.metric or '—'}",
+                        f"    IPv4/Net  : {iface.ip4 or '—'} | Gateway: {iface.gateway or '—'} | "
+                        f"Metric: {iface.metric or '—'}",
                     ),
-                    (
-                        f"    Драйвер   : {iface.driver or '—'} | Постоянный MAC: {iface.perm_mac or '—'}"
+                    tr(
+                        f"    Драйвер   : {iface.driver or '—'} | Постоянный MAC: {iface.perm_mac or '—'}",
+                        f"    Driver    : {iface.driver or '—'} | Permanent MAC: {iface.perm_mac or '—'}",
                     ),
                 ]
                 for line in lines:
@@ -388,11 +589,19 @@ def draw_main(stdscr: curses.window) -> None:
                     row += 1
                 row += 1
 
-        help_bar = (
+        help_bar = tr(
             "[↑/↓] Выбор  [p] Основной  [f] Force осн.  [o] Вкл/выкл NM  "
-            "[c] Подкл.  [d] Откл.  [r] Обновить  [q] Выход"
+            "[c] Подкл.  [d] Откл.  [r] Обновить  [q] Выход",
+            "[↑/↓] Select  [p] Primary  [f] Force prim.  [o] Toggle NM  "
+            "[c] Connect  [d] Disconn.  [r] Refresh  [q] Quit",
         )
-        stdscr.addnstr(h - 2, 0, f"Статус: {status_msg}", w - 1, curses.color_pair(2))
+        stdscr.addnstr(
+            h - 2,
+            0,
+            tr(f"Статус: {status_msg}", f"Status: {status_msg}"),
+            w - 1,
+            curses.color_pair(2),
+        )
         stdscr.addnstr(h - 1, 0, help_bar, w - 1, curses.A_DIM)
         stdscr.refresh()
 
@@ -404,12 +613,24 @@ def draw_main(stdscr: curses.window) -> None:
         elif key in (curses.KEY_DOWN, ord("j")) and adapters:
             selected = (selected + 1) % len(adapters)
         elif key == ord("r"):
-            status_msg = "Обновлено"
+            status_msg = tr("Обновлено", "Refreshed")
         elif key in (ord("p"), ord("f")) and adapters:
             sel = adapters[selected]
             force_switch = key == ord("f")
-            action_label = "Принудительное переключение" if force_switch else "Переключение"
-            stdscr.addnstr(h - 2, 0, f"{action_label} основного адаптера на {sel.name}...", w - 1, curses.A_BOLD)
+            action_label = tr(
+                "Принудительное переключение" if force_switch else "Переключение",
+                "Force switching" if force_switch else "Switching",
+            )
+            stdscr.addnstr(
+                h - 2,
+                0,
+                tr(
+                    f"{action_label} основного адаптера на {sel.name}...",
+                    f"{action_label} primary adapter to {sel.name}...",
+                ),
+                w - 1,
+                curses.A_BOLD,
+            )
             stdscr.clrtoeol()
             stdscr.refresh()
             res = wifi_core.switch_main(sel.name, force=force_switch, persist=True, notify=True)
@@ -421,22 +642,28 @@ def draw_main(stdscr: curses.window) -> None:
         elif key == ord("c") and adapters:
             sel = adapters[selected]
             if not sel.managed:
-                status_msg = "Адаптер unmanaged — сначала нажмите [p] или [o]"
+                status_msg = tr(
+                    "Адаптер unmanaged — сначала нажмите [p] или [o]",
+                    "Adapter is unmanaged — press [p] or [o] first",
+                )
             else:
                 status_msg = choose_network_tui(stdscr, sel.name)
         elif key == ord("d") and adapters:
             sel = adapters[selected]
             ok, msg = wifi_core.disconnect_interface(sel.name)
-            status_msg = msg if msg else ("Отключено" if ok else "Ошибка отключения")
+            status_msg = msg if msg else tr(
+                "Отключено" if ok else "Ошибка отключения",
+                "Disconnected" if ok else "Disconnect failed",
+            )
 
 
 def _print_result(res: wifi_core.SwitchResult) -> int:
     if res.ok:
         print(res.message)
         if res.warning:
-            print(f"Предупреждение: {res.warning}", file=sys.stderr)
+            print(tr(f"Предупреждение: {res.warning}", f"Warning: {res.warning}"), file=sys.stderr)
         return 0
-    print(f"Ошибка: {res.message}", file=sys.stderr)
+    print(tr(f"Ошибка: {res.message}", f"Error: {res.message}"), file=sys.stderr)
     return 1
 
 
@@ -445,15 +672,24 @@ def main(argv: list[str] | None = None) -> int:
     try:
         parsed = parse_cli_args(args)
     except ValueError as exc:
-        print(f"Ошибка: {exc}", file=sys.stderr)
+        print(tr(f"Ошибка: {exc}", f"Error: {exc}"), file=sys.stderr)
         return 1
 
+    if parsed.lang:
+        os.environ["WIFI_MGR_LANG"] = parsed.lang
+
     if parsed.action == "help":
-        print(HELP_TEXT, end="")
+        print(get_help_text(), end="")
         return 0
 
     if not shutil.which("nmcli"):
-        print("Ошибка: не найден nmcli. Установите и запустите NetworkManager.", file=sys.stderr)
+        print(
+            tr(
+                "Ошибка: не найден nmcli. Установите и запустите NetworkManager.",
+                "Error: nmcli not found. Install and start NetworkManager.",
+            ),
+            file=sys.stderr,
+        )
         return 1
 
     if parsed.action == "status":

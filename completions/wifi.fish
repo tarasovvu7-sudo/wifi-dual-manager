@@ -45,3 +45,4 @@ complete -c wifi -n "__fish_seen_subcommand_from main toggle on $__wifi_adapters
 complete -c wifi -n "__fish_seen_subcommand_from status" -l json -f -d "Вывод статуса в JSON"
 complete -c wifi -n "__fish_seen_subcommand_from main" -l notify -f -d "Показать системное уведомление"
 complete -c wifi -n "__fish_seen_subcommand_from toggle" -l no-notify -f -d "Не показывать системное уведомление"
+complete -c wifi -l lang -x -a "en ru" -d "Язык интерфейса (en | ru)"

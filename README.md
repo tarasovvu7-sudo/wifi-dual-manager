@@ -1,37 +1,41 @@
+**English** | [Русский](README.ru.md)
+
 # wifi-dual-manager (`wifi`)
 
-Минималистичный TUI и CLI-менеджер на Python (без внешних зависимостей) для эксклюзивного переключения основного Wi-Fi адаптера через NetworkManager на Linux — например, между встроенным PCI/SDIO Wi-Fi и внешним USB-адаптером.
+A minimalist, zero-dependency Python TUI and CLI manager for exclusively switching the primary Wi-Fi adapter via NetworkManager on Linux — for example, between a built-in PCI/SDIO Wi-Fi card and an external USB adapter.
 
-## Возможности
+## Features
 
-- **Интерактивный TUI (`wifi`)** на `curses`: просмотр статуса, уровня сигнала, частоты, IPv4/шлюза/метрики, сканирование сетей и подключение к новым/сохранённым точкам доступа.
-- **Эксклюзивное переключение основного адаптера**: выбранный адаптер переводится под управление NetworkManager (`managed yes`), а остальные — в `unmanaged`, чтобы не было конфликтов маршрутизации.
-- **Перенос активного соединения (handoff)**: при переключении автоматически отвязывает профиль от старого интерфейса (`connection.interface-name`) и поднимает ту же сеть на новом адаптере.
-- **Автопереключение при загрузке и hotplug USB (`systemd` + `udev`)**: запоминает последний выбранный основной адаптер в `main.json` и возвращает интернет на встроенный адаптер при физическом отключении USB-донгла.
-- **Защита от конфликтов**: не трогает адаптеры в режимах `monitor` / `AP` и блокирует случайное переключение при активных беспроводных утилитах (с возможностью обойти через `--force`).
-- **Скриптовый вывод и автодополнение**: поддержка `--json` в `wifi status` и автодополнение для Fish.
+- **Interactive TUI (`wifi`)** built on `curses`: inspect adapter status, signal strength, frequency, IPv4/gateway/route metric, scan nearby networks, and connect to saved or new SSIDs.
+- **Exclusive primary adapter switching**: puts the chosen adapter under NetworkManager control (`managed yes`) and sets all other Wi-Fi adapters to `unmanaged` to avoid routing or dual-DHCP conflicts.
+- **Seamless connection handoff**: automatically unpins `connection.interface-name` on the active profile and brings up the same network on the newly selected adapter.
+- **Boot & USB hotplug auto-switching (`systemd` + `udev`)**: persists the preferred primary role in `main.json` and automatically falls back to the built-in adapter when the USB dongle is physically unplugged.
+- **Monitor/AP & audit-tool safety**: leaves adapters in `monitor` or `AP` mode untouched and blocks accidental switches while wireless tools are active (override with `--force`).
+- **Scriptable output & shell completion**: supports `wifi status --json` and dynamic Fish shell completions.
+- **Bilingual UI (EN / RU)**: auto-detects `LC_ALL`/`LC_MESSAGES`/`LANG` or accepts `--lang en|ru` and `"lang"` in config.
 
-## Что подхватывается автоматически на другом компьютере
+## Automatic Host & Tool Detection
 
-Утилита не требует ручной правки кода под конкретное железо и окружение:
+No manual code edits are required for different hardware or Linux setups:
 
-- **Wi-Fi адаптеры**: определяются автоматически из `/sys/class/net/*/{wireless,phy80211}` и классифицируются по шине (`pci`/`sdio`/`platform`/`acpi` -> `internal`, `usb` -> `external`). Постоянные MAC-адреса можно задать опционально в конфиге, если нужно переопределить роль.
-- **NetworkManager и `iw`**: состояние адаптеров, профили и сканирование идут через `nmcli`, а режим интерфейса (`managed`/`monitor`/`AP`), частота, сигнал и `phy` — через `iw`. При отсутствии `nmcli` выводится понятная ошибка.
-- **Уведомления на рабочем столе**: автоматически используется `caelestia shell toaster` (если установлен и активен сокет `quickshell`), иначе стандартный `notify-send` (`libnotify`); если ничего нет — работает тихо без ошибок.
-- **Сторонние беспроводные инструменты в `/proc`**: при переключении проверяются запущенные `hostapd`, `create_ap`, `wihotspot`, `wifi-repeater-tui`, `kismet`, `wifite`, `airgeddon`, `airodump-ng`, `aireplay-ng`, `hcxdumptool`, `bettercap`, `wifiphisher`, `mdk4`, `reaver`, `bully` (плюс любые свои процессы через конфиг). При этом если внешний USB-адаптер занят в `monitor`-режиме (например, в `airgeddon`), переключение интернета на встроенный адаптер остаётся доступным.
-- **Автодополнение Fish**: `install.sh` сам находит Fish и подключает [completions/wifi.fish](completions/wifi.fish), который динамически подставляет реальные интерфейсы из `/sys/class/net/*/wireless` (например, `wlp3s0`, `wlx...`).
-- **USB VID:PID и опциональные имена `wifi0`/`wifi1`**: `install-autohook.sh` при установке сам считывает постоянные MAC-адреса и `idVendor`/`idProduct` подключённого USB Wi-Fi адаптера для точного `udev`-правила (либо ставит универсальное правило для любого USB WLAN).
+- **Wi-Fi adapters**: discovered dynamically from `/sys/class/net/*/{wireless,phy80211}` and classified by bus (`pci`/`sdio`/`platform`/`acpi` → `internal`, `usb` → `external`). Optional permanent MAC overrides can be set in config if needed.
+- **NetworkManager & `iw`**: manages links and profiles via `nmcli` and reads radio/mode telemetry (`managed`/`monitor`/`AP`, frequency, signal, `phy`) via `iw`. Prints a clear error if `nmcli` is missing.
+- **Desktop notifications**: automatically uses `caelestia shell toaster` when installed with an active `quickshell` socket, otherwise falls back to standard `notify-send` (`libnotify`), or stays silent if neither is present.
+- **Wireless tools in `/proc`**: detects running `hostapd`, `create_ap`, `wihotspot`, `wifi-repeater-tui`, `kismet`, `wifite`, `airgeddon`, `airodump-ng`, `aireplay-ng`, `hcxdumptool`, `bettercap`, `wifiphisher`, `mdk4`, `reaver`, and `bully` (plus custom processes via config). Keeps internet working on the internal adapter while an external USB adapter is in `monitor` mode (e.g. inside `airgeddon`).
+- **System locale**: selects Russian automatically on `ru_*` locales and English on all others (`--lang en|ru` or `WIFI_MGR_LANG` overrides).
+- **Fish completions**: `install.sh` detects Fish automatically and installs [completions/wifi.fish](completions/wifi.fish), which dynamically completes live interface names from `/sys/class/net/*/wireless`.
+- **USB `VID:PID` & optional `wifi0`/`wifi1` names**: `install-autohook.sh` inspects connected adapters to read permanent MACs and USB `idVendor`/`idProduct` for a targeted `udev` rule (or installs a generic USB WLAN rule if unplugged).
 
-## Зависимости
+## Requirements
 
-- `python3` (3.10+, только стандартная библиотека)
+- `python3` (3.10+, standard library only)
 - `NetworkManager` (`nmcli`)
-- `iw` (для определения режимов `monitor`/`AP` и детальной телеметрии канала)
-- Опционально: `libnotify` (`notify-send`) или `caelestia` для уведомлений; `systemd` + `udev` для автопереключения при hotplug; `fish` для автодополнения.
+- `iw` (for `monitor`/`AP` mode detection and link telemetry)
+- Optional: `libnotify` (`notify-send`) or `caelestia` for desktop notifications; `systemd` + `udev` for boot/hotplug hooks; `fish` for shell completions.
 
-## Установка
+## Installation
 
-### 1. Базовая установка (TUI + CLI для текущего пользователя)
+### 1. User install (TUI + CLI)
 
 ```bash
 git clone https://github.com/tarasovvu7-sudo/wifi-dual-manager.git
@@ -39,63 +43,64 @@ cd wifi-dual-manager
 ./install.sh
 ```
 
-Скрипт проверит наличие `python3`/`nmcli`, создаст симлинк `~/.local/bin/wifi` и при наличии Fish подключит автодополнение. Удаление: `./install.sh --uninstall`.
+`install.sh` checks `python3`/`nmcli`, symlinks `~/.local/bin/wifi`, and links Fish completions if Fish is present. To uninstall: `./install.sh --uninstall`.
 
-### 2. Установка автопереключения по boot/hotplug (опционально, требует root)
+### 2. Boot & USB hotplug hooks (optional, requires root)
 
 ```bash
 sudo ./install-autohook.sh
 ```
 
-Что сделает `install-autohook.sh`:
-- скопирует скрипты в `/usr/local/lib/wifi-dual-manager` и создаст `/usr/local/bin/wifi`;
-- установит `systemd`-юниты `wifi-main-restore.service` и `wifi-main-hotplug@.service`;
-- сгенерирует `/etc/udev/rules.d/99-wifi-main-hotplug.rules` (привязанный к найденному USB `VID:PID` или универсальный);
-- создаст `/etc/wifi-dual-manager/config.json` (если его ещё нет) и каталог состояния для текущего пользователя.
+What `install-autohook.sh` sets up:
+- installs scripts to `/usr/local/lib/wifi-dual-manager` and links `/usr/local/bin/wifi`;
+- installs `systemd` units `wifi-main-restore.service` and `wifi-main-hotplug@.service`;
+- generates `/etc/udev/rules.d/99-wifi-main-hotplug.rules` (scoped to detected USB `VID:PID`, or generic USB WLAN);
+- creates `/etc/wifi-dual-manager/config.json` (if missing) and the user's state directory.
 
-Дополнительные опции `install-autohook.sh`:
-- `--with-link-names` — создать `/etc/systemd/network/10-wifi-internal.link` и `10-wifi-external.link` для закрепления имён `wifi0`/`wifi1` по MAC-адресам найденных адаптеров;
-- `--usb-vid <vid> --usb-pid <pid>` — явно указать USB ID для `udev`-правила;
-- `--uninstall` — удалить `systemd`-юниты, `udev`-правило, `/usr/local/lib/wifi-dual-manager` и `.link`-файлы.
+Useful flags for `install-autohook.sh`:
+- `--with-link-names` — generate `/etc/systemd/network/10-wifi-internal.link` and `10-wifi-external.link` to pin interface names to `wifi0`/`wifi1` by detected permanent MACs;
+- `--usb-vid <vid> --usb-pid <pid>` — explicitly specify USB IDs for the `udev` rule;
+- `--uninstall` — remove installed `systemd` units, `udev` rule, `/usr/local/lib/wifi-dual-manager`, and generated `.link` files.
 
-## Использование
+## Usage
 
-### Команды CLI
+### CLI commands
 
 ```bash
-wifi                          # Запустить интерактивный TUI
-wifi status                   # Показать состояние всех адаптеров и сохранённый выбор
-wifi status --json            # То же самое в формате JSON
-wifi main external            # Сделать внешним USB-адаптер основным (встроенный -> unmanaged)
-wifi main internal            # Сделать встроенный адаптер основным
-wifi wlp3s0 main              # Алиас: сделать указанный интерфейс основным
-wifi toggle                   # Переключить основной адаптер туда-обратно
-wifi on <адаптер>             # Включить управление NetworkManager на адаптере
-wifi off <адаптер>            # Перевести адаптер в unmanaged
-wifi main wifi1 --force       # Принудительно переключить, игнорируя блокировки утилит
+wifi                          # Launch interactive TUI
+wifi --lang en                # Launch TUI in English (or --lang ru)
+wifi status                   # Show adapter states and saved preference
+wifi status --json            # Same output as JSON
+wifi main external            # Set USB adapter as primary (internal -> unmanaged)
+wifi main internal            # Set built-in adapter as primary
+wifi wlp3s0 main              # Alias: set a specific interface as primary
+wifi toggle                   # Toggle primary adapter back and forth
+wifi on <adapter>             # Enable NetworkManager control on adapter
+wifi off <adapter>            # Set adapter to unmanaged
+wifi main wifi1 --force       # Force switch, overriding conflict locks
 ```
 
-Допустимые алиасы:
-- встроенный: `internal`, `int`, `builtin`, `wifi0`, `wlan0`
-- внешний USB: `external`, `ext`, `usb`, `wifi1`, `wlan1`
-- либо точное системное имя интерфейса (`wlp3s0`, `wlx...` и т.д.).
+Supported target aliases:
+- built-in: `internal`, `int`, `builtin`, `wifi0`, `wlan0`
+- external USB: `external`, `ext`, `usb`, `wifi1`, `wlan1`
+- or any exact system interface name (`wlp3s0`, `wlx...`, etc.).
 
-### Клавиши в TUI
+### TUI keybindings
 
-| Клавиша | Действие |
+| Key | Action |
 |---|---|
-| `↑`/`↓` или `j`/`k` | Выбор адаптера |
-| `p` | Сделать выбранный адаптер основным (с сохранением) |
-| `f` | Принудительно сделать основным (`--force`) |
-| `o` | Переключить `managed` / `unmanaged` в NetworkManager |
-| `c` | Сканировать сети и подключиться на выбранном адаптере |
-| `d` | Отключить текущее соединение на выбранном адаптере |
-| `r` | Обновить список и статус |
-| `q` | Выход |
+| `↑`/`↓` or `j`/`k` | Select adapter |
+| `p` | Set selected adapter as primary (persisted) |
+| `f` | Force set as primary (`--force`) |
+| `o` | Toggle `managed` / `unmanaged` in NetworkManager |
+| `c` | Scan and connect to a Wi-Fi network |
+| `d` | Disconnect the selected adapter |
+| `r` | Refresh adapter list & telemetry |
+| `q` | Quit |
 
-## Конфигурация (опционально)
+## Configuration (optional)
 
-Все настройки необязательны. Можно разместить JSON-конфиг по пути `/etc/wifi-dual-manager/config.json` или `~/.config/wifi-dual-manager/config.json` (пример — в [config.example.json](config.example.json)):
+All settings are optional. Place a JSON config at `/etc/wifi-dual-manager/config.json` or `~/.config/wifi-dual-manager/config.json` (see [config.example.json](config.example.json)):
 
 ```json
 {
@@ -103,26 +108,28 @@ wifi main wifi1 --force       # Принудительно переключит�
   "external_mac": "",
   "state_dir": "",
   "user": "",
+  "lang": "auto",
   "notify_backend": "auto",
   "extra_global_conflicts": [],
   "extra_monitor_conflicts": []
 }
 ```
 
-- `internal_mac` / `external_mac` — необязательная привязка ролей по постоянному MAC (если автоопределения по шине `pci`/`usb` недостаточно).
-- `notify_backend` — `"auto"` (по умолчанию), `"caelestia"`, `"notify-send"` или `"none"`.
-- `extra_global_conflicts` / `extra_monitor_conflicts` — дополнительные имена процессов, при запуске которых автопереключение должно ставиться на паузу.
+- `internal_mac` / `external_mac` — optional permanent MAC overrides if bus-based detection (`pci`/`usb`) is not sufficient.
+- `lang` — `"auto"` (default, uses system locale), `"en"`, or `"ru"`.
+- `notify_backend` — `"auto"` (default), `"caelestia"`, `"notify-send"`, or `"none"`.
+- `extra_global_conflicts` / `extra_monitor_conflicts` — additional process names that should pause auto-switching while running.
 
-Переменные окружения `WIFI_MGR_CONFIG` и `WIFI_MGR_STATE_DIR` переопределяют пути к конфигу и состоянию.
+Environment variables `WIFI_MGR_CONFIG`, `WIFI_MGR_STATE_DIR`, and `WIFI_MGR_LANG` override config path, state directory, and UI language.
 
-## Тесты
+## Tests
 
-Юнит-тесты полностью замоканы (не меняют сетевые настройки хоста):
+Unit tests are fully mocked and never touch host network state:
 
 ```bash
 pytest -v tests/
 ```
 
-## Лицензия
+## License
 
 [MIT](LICENSE)

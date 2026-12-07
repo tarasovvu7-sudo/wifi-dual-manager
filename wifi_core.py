@@ -132,6 +132,29 @@ def load_config(config_path: Path | None = None) -> dict[str, object]:
     return merged
 
 
+def get_lang(config: dict[str, object] | None = None) -> str:
+    """Return UI language code ('ru' or 'en') from env, config, or system locale."""
+    env_lang = os.environ.get("WIFI_MGR_LANG", "").strip().lower()
+    if env_lang in ("ru", "en"):
+        return env_lang
+
+    cfg = config if config is not None else load_config()
+    cfg_lang = str(cfg.get("lang", "")).strip().lower()
+    if cfg_lang in ("ru", "en"):
+        return cfg_lang
+
+    for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        val = os.environ.get(var, "").strip()
+        if val:
+            return "ru" if val.lower().startswith("ru") else "en"
+    return "en"
+
+
+def tr(ru: str, en: str) -> str:
+    """Return Russian or English string based on active UI language."""
+    return ru if get_lang() == "ru" else en
+
+
 def _get_conflict_lists(
     config: dict[str, object] | None = None,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -520,7 +543,7 @@ def _scan_conflicting_processes(
 
         if matched and matched not in seen:
             seen.add(matched)
-            reasons.append(f"запущен процесс {matched} (PID {pid})")
+            reasons.append(tr(f"запущен процесс {matched} (PID {pid})", f"process {matched} is running (PID {pid})"))
 
     return reasons
 
@@ -544,9 +567,19 @@ def _scan_phy_monitor_vifs(
             mon_phy = _read_phy_name(dev)
             if target.phy and mon_phy:
                 if mon_phy == target.phy:
-                    reasons.append(f"на {target.phy} активен monitor-интерфейс {dev.name}")
+                    reasons.append(
+                        tr(
+                            f"на {target.phy} активен monitor-интерфейс {dev.name}",
+                            f"monitor interface {dev.name} is active on {target.phy}",
+                        )
+                    )
             elif dev.name not in other_phy_names:
-                reasons.append(f"активен monitor-интерфейс {dev.name}")
+                reasons.append(
+                    tr(
+                        f"активен monitor-интерфейс {dev.name}",
+                        f"monitor interface {dev.name} is active",
+                    )
+                )
     except OSError:
         pass
     return reasons
@@ -587,9 +620,19 @@ def _check_internal_fallback_conflicts(
     reasons = _scan_conflicting_processes(proc_root, process_names=global_procs)
 
     if _is_monitor_sysfs(sys_net / intl.name):
-        reasons.append(f"интерфейс {intl.name} находится в режиме monitor (type 803)")
+        reasons.append(
+            tr(
+                f"интерфейс {intl.name} находится в режиме monitor (type 803)",
+                f"interface {intl.name} is in monitor mode (type 803)",
+            )
+        )
     elif intl.iw_type and intl.iw_type.lower() in ("monitor", "ap"):
-        reasons.append(f"интерфейс {intl.name} находится в режиме {intl.iw_type}")
+        reasons.append(
+            tr(
+                f"интерфейс {intl.name} находится в режиме {intl.iw_type}",
+                f"interface {intl.name} is in {intl.iw_type} mode",
+            )
+        )
 
     reasons.extend(_scan_phy_monitor_vifs(intl, all_adapters, sys_net))
     return reasons
@@ -606,12 +649,22 @@ def check_global_conflicts(
 
     for adapter in all_adapters:
         if adapter.iw_type and adapter.iw_type.lower() in ("monitor", "ap"):
-            reasons.append(f"интерфейс {adapter.name} находится в режиме {adapter.iw_type}")
+            reasons.append(
+                tr(
+                    f"интерфейс {adapter.name} находится в режиме {adapter.iw_type}",
+                    f"interface {adapter.name} is in {adapter.iw_type} mode",
+                )
+            )
 
     try:
         for dev in sorted(sys_net.iterdir(), key=lambda p: p.name):
             if _is_monitor_sysfs(dev):
-                reasons.append(f"активен monitor-интерфейс {dev.name}")
+                reasons.append(
+                    tr(
+                        f"активен monitor-интерфейс {dev.name}",
+                        f"monitor interface {dev.name} is active",
+                    )
+                )
     except OSError:
         pass
 
@@ -629,17 +682,37 @@ def check_conflicts(
     reasons = _scan_conflicting_processes(proc_root, process_names=global_procs)
 
     if _is_monitor_sysfs(sys_net / target.name):
-        reasons.append(f"интерфейс {target.name} находится в режиме monitor (type 803)")
+        reasons.append(
+            tr(
+                f"интерфейс {target.name} находится в режиме monitor (type 803)",
+                f"interface {target.name} is in monitor mode (type 803)",
+            )
+        )
     elif target.iw_type and target.iw_type.lower() in ("monitor", "ap"):
-        reasons.append(f"интерфейс {target.name} находится в режиме {target.iw_type}")
+        reasons.append(
+            tr(
+                f"интерфейс {target.name} находится в режиме {target.iw_type}",
+                f"interface {target.name} is in {target.iw_type} mode",
+            )
+        )
 
     for adapter in all_adapters:
         if adapter.name == target.name:
             continue
         if adapter.iw_type and adapter.iw_type.lower() == "ap":
-            reasons.append(f"интерфейс {adapter.name} раздаёт точку доступа (AP)")
+            reasons.append(
+                tr(
+                    f"интерфейс {adapter.name} раздаёт точку доступа (AP)",
+                    f"interface {adapter.name} is running an Access Point (AP)",
+                )
+            )
         elif target.phy and adapter.phy == target.phy and _is_monitor_adapter(adapter, sys_net):
-            reasons.append(f"на том же радио ({target.phy}) активен monitor-интерфейс {adapter.name}")
+            reasons.append(
+                tr(
+                    f"на том же радио ({target.phy}) активен monitor-интерфейс {adapter.name}",
+                    f"monitor interface {adapter.name} is active on the same radio ({target.phy})",
+                )
+            )
 
     reasons.extend(_scan_phy_monitor_vifs(target, all_adapters, sys_net))
 
@@ -951,9 +1024,11 @@ def _handoff_connection(
     if rc2 == 0:
         return handoff_name, ""
 
-    warning = (
+    warning = tr(
         f"Не удалось автоматически подключить {target_name} к «{handoff_name}» — "
-        "выберите сеть вручную в NetworkManager или в TUI (wifi)"
+        "выберите сеть вручную в NetworkManager или в TUI (wifi)",
+        f"Could not automatically connect {target_name} to \"{handoff_name}\" — "
+        "select a network manually in NetworkManager or TUI (wifi)",
     )
     return "", warning
 
@@ -973,7 +1048,10 @@ def _switch_main_unlocked(
     if target is None:
         return SwitchResult(
             ok=False,
-            message=f"Адаптер «{target_spec}» не найден (проверьте подключение USB-адаптера)",
+            message=tr(
+                f"Адаптер «{target_spec}» не найден (проверьте подключение USB-адаптера)",
+                f"Adapter \"{target_spec}\" not found (check if the USB adapter is plugged in)",
+            ),
         )
 
     if not force:
@@ -981,9 +1059,11 @@ def _switch_main_unlocked(
         if conflicts:
             return SwitchResult(
                 ok=False,
-                message=(
+                message=tr(
                     f"Переключение на {target.name} заблокировано: "
-                    f"{'; '.join(conflicts)}. Используйте --force для принудительного переключения."
+                    f"{'; '.join(conflicts)}. Используйте --force для принудительного переключения.",
+                    f"Switch to {target.name} blocked: "
+                    f"{'; '.join(conflicts)}. Use --force to override.",
                 ),
             )
 
@@ -993,7 +1073,10 @@ def _switch_main_unlocked(
             save_preferred_role(role, state_dir=state_dir)
         return SwitchResult(
             ok=True,
-            message=f"{target.name} ({role}) уже является основным адаптером",
+            message=tr(
+                f"{target.name} ({role}) уже является основным адаптером",
+                f"{target.name} ({role}) is already the primary adapter",
+            ),
             active_iface=target.name,
             active_role=role,
         )
@@ -1019,7 +1102,10 @@ def _switch_main_unlocked(
         if rc_off != 0:
             return SwitchResult(
                 ok=False,
-                message=f"Не удалось перевести {other.name} в unmanaged: {err_off.strip()}",
+                message=tr(
+                    f"Не удалось перевести {other.name} в unmanaged: {err_off.strip()}",
+                    f"Failed to set {other.name} to unmanaged: {err_off.strip()}",
+                ),
             )
 
     rc_on, _, err_on = run_cmd(
@@ -1028,13 +1114,18 @@ def _switch_main_unlocked(
     if rc_on != 0:
         hint = ""
         if _is_monitor_adapter(target, sys_net):
-            hint = (
+            hint = tr(
                 f" (адаптер {target.name} в режиме monitor — выведите его: "
-                f"`sudo iw dev {target.name} set type managed`)"
+                f"`sudo iw dev {target.name} set type managed`)",
+                f" ({target.name} is in monitor mode — restore it with: "
+                f"`sudo iw dev {target.name} set type managed`)",
             )
         return SwitchResult(
             ok=False,
-            message=f"Не удалось включить управление для {target.name}: {err_on.strip()}{hint}",
+            message=tr(
+                f"Не удалось включить управление для {target.name}: {err_on.strip()}{hint}",
+                f"Failed to enable NetworkManager control on {target.name}: {err_on.strip()}{hint}",
+            ),
         )
     run_cmd(["nmcli", "device", "set", target.name, "autoconnect", "yes"], timeout=10)
 
@@ -1052,9 +1143,15 @@ def _switch_main_unlocked(
 
     role_label = role or target.role
     if reconnected_to:
-        msg = f"Основной адаптер: {target.name} ({role_label}), подключён к «{reconnected_to}»"
+        msg = tr(
+            f"Основной адаптер: {target.name} ({role_label}), подключён к «{reconnected_to}»",
+            f"Primary adapter: {target.name} ({role_label}), connected to \"{reconnected_to}\"",
+        )
     else:
-        msg = f"Основной адаптер: {target.name} ({role_label})"
+        msg = tr(
+            f"Основной адаптер: {target.name} ({role_label})",
+            f"Primary adapter: {target.name} ({role_label})",
+        )
 
     if notify:
         if warning:
@@ -1136,7 +1233,10 @@ def set_adapter_managed(
         adapters = discover_adapters(sys_net=sys_net, detailed=False)
         role, target = resolve_target(target_spec, adapters)
         if target is None:
-            return SwitchResult(ok=False, message=f"Адаптер «{target_spec}» не найден")
+            return SwitchResult(
+                ok=False,
+                message=tr(f"Адаптер «{target_spec}» не найден", f"Adapter \"{target_spec}\" not found"),
+            )
 
         if managed:
             if not force:
@@ -1144,20 +1244,25 @@ def set_adapter_managed(
                 if conflicts:
                     return SwitchResult(
                         ok=False,
-                        message=(
+                        message=tr(
                             f"Включение {target.name} заблокировано: "
-                            f"{'; '.join(conflicts)}. Используйте --force."
+                            f"{'; '.join(conflicts)}. Используйте --force.",
+                            f"Enabling {target.name} blocked: "
+                            f"{'; '.join(conflicts)}. Use --force.",
                         ),
                     )
             rc, _, err = run_cmd(
                 ["nmcli", "device", "set", target.name, "managed", "yes"], timeout=10
             )
             if rc != 0:
-                return SwitchResult(ok=False, message=f"Ошибка: {err.strip()}")
+                return SwitchResult(ok=False, message=tr(f"Ошибка: {err.strip()}", f"Error: {err.strip()}"))
             run_cmd(["nmcli", "device", "set", target.name, "autoconnect", "yes"], timeout=10)
             return SwitchResult(
                 ok=True,
-                message=f"Управление NetworkManager включено на {target.name}",
+                message=tr(
+                    f"Управление NetworkManager включено на {target.name}",
+                    f"NetworkManager control enabled on {target.name}",
+                ),
                 active_iface=target.name,
                 active_role=role or target.role,
             )
@@ -1168,10 +1273,13 @@ def set_adapter_managed(
             ["nmcli", "device", "set", target.name, "managed", "no"], timeout=10
         )
         if rc != 0:
-            return SwitchResult(ok=False, message=f"Ошибка: {err.strip()}")
+            return SwitchResult(ok=False, message=tr(f"Ошибка: {err.strip()}", f"Error: {err.strip()}"))
         return SwitchResult(
             ok=True,
-            message=f"Адаптер {target.name} переведён в режим unmanaged",
+            message=tr(
+                f"Адаптер {target.name} переведён в режим unmanaged",
+                f"Adapter {target.name} set to unmanaged",
+            ),
             active_iface=target.name,
             active_role=role or target.role,
         )
@@ -1202,12 +1310,18 @@ def _try_internal_fallback(
     send_toast(
         "warn",
         "Wi-Fi",
-        f"Включён {intl.name} для интернета ({'; '.join(conflicts)})",
+        tr(
+            f"Включён {intl.name} для интернета ({'; '.join(conflicts)})",
+            f"Enabled {intl.name} for internet ({'; '.join(conflicts)})",
+        ),
         "wifi",
     )
     return SwitchResult(
         ok=True,
-        message=f"Частичное восстановление ({event}): включён {intl.name} ({'; '.join(conflicts)})",
+        message=tr(
+            f"Частичное восстановление ({event}): включён {intl.name} ({'; '.join(conflicts)})",
+            f"Partial fallback ({event}): enabled {intl.name} ({'; '.join(conflicts)})",
+        ),
         active_iface=intl.name,
         active_role="internal",
     )
@@ -1221,7 +1335,7 @@ def apply_saved(
 ) -> SwitchResult:
     """Apply saved preferred adapter role on boot or USB add/remove udev event."""
     if event not in ("boot", "add", "remove"):
-        return SwitchResult(ok=False, message=f"Неизвестное событие: {event}")
+        return SwitchResult(ok=False, message=tr(f"Неизвестное событие: {event}", f"Unknown event: {event}"))
 
     with acquire_lock(state_dir=state_dir):
         preferred = load_preferred_role(state_dir=state_dir)
@@ -1238,15 +1352,29 @@ def apply_saved(
                 if fallback_conflicts:
                     return SwitchResult(
                         ok=True,
-                        message=f"Пропущено ({event}): {'; '.join(fallback_conflicts)}",
+                        message=tr(
+                            f"Пропущено ({event}): {'; '.join(fallback_conflicts)}",
+                            f"Skipped ({event}): {'; '.join(fallback_conflicts)}",
+                        ),
                     )
                 was_unmanaged = not intl.managed
                 _ensure_internal_managed(intl)
                 if was_unmanaged:
-                    send_toast("warn", "Wi-Fi", f"USB-адаптер отключён — возврат на {intl.name}", "wifi")
+                    send_toast(
+                        "warn",
+                        "Wi-Fi",
+                        tr(
+                            f"USB-адаптер отключён — возврат на {intl.name}",
+                            f"USB adapter unplugged — switched back to {intl.name}",
+                        ),
+                        "wifi",
+                    )
                 return SwitchResult(
                     ok=True,
-                    message=f"USB-адаптер отключён — активен {intl.name}",
+                    message=tr(
+                        f"USB-адаптер отключён — активен {intl.name}",
+                        f"USB adapter unplugged — {intl.name} active",
+                    ),
                     active_iface=intl.name,
                     active_role="internal",
                 )
@@ -1254,9 +1382,15 @@ def apply_saved(
             if conflicts:
                 return SwitchResult(
                     ok=True,
-                    message=f"Пропущено ({event}): {'; '.join(conflicts)}",
+                    message=tr(
+                        f"Пропущено ({event}): {'; '.join(conflicts)}",
+                        f"Skipped ({event}): {'; '.join(conflicts)}",
+                    ),
                 )
-            return SwitchResult(ok=True, message="Событие remove обработано")
+            return SwitchResult(
+                ok=True,
+                message=tr("Событие remove обработано", "Remove event processed"),
+            )
 
         adapters = discover_adapters(sys_net=sys_net, detailed=False)
         conflicts = check_global_conflicts(adapters, sys_net=sys_net, proc_root=proc_root)
@@ -1266,7 +1400,10 @@ def apply_saved(
                 return fallback
             return SwitchResult(
                 ok=True,
-                message=f"Пропущено ({event}): {'; '.join(conflicts)}",
+                message=tr(
+                    f"Пропущено ({event}): {'; '.join(conflicts)}",
+                    f"Skipped ({event}): {'; '.join(conflicts)}",
+                ),
             )
 
         if event == "add":
@@ -1282,13 +1419,19 @@ def apply_saved(
                     _ensure_internal_managed(intl)
                     return SwitchResult(
                         ok=True,
-                        message=f"Сохранён internal — включён {intl.name}, внешний адаптер оставлен unmanaged",
+                        message=tr(
+                            f"Сохранён internal — включён {intl.name}, внешний адаптер оставлен unmanaged",
+                            f"Preferred internal — enabled {intl.name}, external adapter left unmanaged",
+                        ),
                         active_iface=intl.name,
                         active_role="internal",
                     )
                 return SwitchResult(
                     ok=True,
-                    message="Сохранён internal — внешний адаптер оставлен unmanaged",
+                    message=tr(
+                        "Сохранён internal — внешний адаптер оставлен unmanaged",
+                        "Preferred internal — external adapter left unmanaged",
+                    ),
                 )
 
             deadline = time.monotonic() + ADD_WAIT_TIMEOUT_SEC
@@ -1305,7 +1448,10 @@ def apply_saved(
             if ext is None or not ext.nm_state:
                 return SwitchResult(
                     ok=False,
-                    message="Внешний адаптер не зарегистрирован в NetworkManager",
+                    message=tr(
+                        "Внешний адаптер не зарегистрирован в NetworkManager",
+                        "External adapter is not registered in NetworkManager",
+                    ),
                 )
 
             conflicts = check_conflicts(ext, adapters, sys_net=sys_net, proc_root=proc_root)
@@ -1315,7 +1461,10 @@ def apply_saved(
                     return fallback
                 return SwitchResult(
                     ok=True,
-                    message=f"Пропущено (add): {'; '.join(conflicts)}",
+                    message=tr(
+                        f"Пропущено (add): {'; '.join(conflicts)}",
+                        f"Skipped (add): {'; '.join(conflicts)}",
+                    ),
                 )
 
             return _switch_main_unlocked(
@@ -1346,11 +1495,17 @@ def apply_saved(
                 _ensure_internal_managed(intl)
                 return SwitchResult(
                     ok=True,
-                    message=f"USB-адаптер не подключён при загрузке — активен {intl.name}",
+                    message=tr(
+                        f"USB-адаптер не подключён при загрузке — активен {intl.name}",
+                        f"USB adapter not connected at boot — {intl.name} active",
+                    ),
                     active_iface=intl.name,
                     active_role="internal",
                 )
-            return SwitchResult(ok=True, message="Адаптеры не найдены при загрузке")
+            return SwitchResult(
+                ok=True,
+                message=tr("Адаптеры не найдены при загрузке", "No adapters found at boot"),
+            )
 
         # preferred == "internal"
         if intl is not None:
@@ -1369,7 +1524,10 @@ def apply_saved(
             run_cmd(["nmcli", "device", "set", ext.name, "managed", "no"], timeout=10)
         return SwitchResult(
             ok=True,
-            message=f"Восстановлен встроенный адаптер ({intl.name if intl else 'internal'})",
+            message=tr(
+                f"Восстановлен встроенный адаптер ({intl.name if intl else 'internal'})",
+                f"Restored internal adapter ({intl.name if intl else 'internal'})",
+            ),
             active_iface=intl.name if intl else "",
             active_role="internal",
         )
@@ -1524,7 +1682,7 @@ def connect_network(
         )
         if rc_up == 0:
             run_cmd(["nmcli", "connection", "modify", ssid, "connection.autoconnect", "yes"])
-            msg = out_up.strip().splitlines()[-1] if out_up.strip() else "Подключено"
+            msg = out_up.strip().splitlines()[-1] if out_up.strip() else tr("Подключено", "Connected")
             return True, msg
 
         _delete_saved_uuids(created)
@@ -1541,7 +1699,7 @@ def connect_network(
         )
         combined = f"{out}\n{err}"
         if rc == 0:
-            msg = out.strip().splitlines()[-1] if out.strip() else "Подключено"
+            msg = out.strip().splitlines()[-1] if out.strip() else tr("Подключено", "Connected")
             return True, msg
         if "Secrets were required" in combined or "no secrets" in combined.lower():
             return False, "NEEDS_PASSWORD"

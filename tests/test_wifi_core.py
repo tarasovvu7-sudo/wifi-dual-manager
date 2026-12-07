@@ -26,6 +26,7 @@ TEST_EXTERNAL_MAC = "02:00:00:00:00:02"
 def isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Prevent host /etc or ~/.config files from leaking into unit tests."""
     monkeypatch.setenv("WIFI_MGR_CONFIG", str(tmp_path / "nonexistent-config.json"))
+    monkeypatch.setenv("WIFI_MGR_LANG", "ru")
     monkeypatch.delenv("WIFI_MGR_STATE_DIR", raising=False)
 
 
@@ -843,3 +844,79 @@ def test_detects_extra_and_builtin_wireless_tools(
         adapters[1], adapters, sys_net=sys_net, proc_root=proc_custom
     )
     assert any("my-custom-sniffer" in r for r in reasons_extra)
+
+
+def test_localization_precedence_cli_and_messages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("WIFI_MGR_LANG", raising=False)
+    monkeypatch.delenv("LC_ALL", raising=False)
+    monkeypatch.delenv("LC_MESSAGES", raising=False)
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    assert wifi_core.get_lang(config={}) == "en"
+
+    monkeypatch.setenv("LANG", "ru_RU.UTF-8")
+    assert wifi_core.get_lang(config={}) == "ru"
+
+    monkeypatch.setenv("LC_ALL", "C.UTF-8")
+    assert wifi_core.get_lang(config={}) == "en"
+    assert wifi_core.get_lang(config={"lang": "ru"}) == "ru"
+
+    monkeypatch.setenv("WIFI_MGR_LANG", "en")
+    assert wifi_core.get_lang(config={"lang": "ru"}) == "en"
+
+    # CLI --lang flag handling
+    p_tui = wifi_mgr.parse_cli_args(["--lang", "en"])
+    assert (p_tui.action, p_tui.lang) == ("tui", "en")
+
+    p_help = wifi_mgr.parse_cli_args(["--help", "--lang", "en"])
+    assert (p_help.action, p_help.lang) == ("help", "en")
+
+    p_status = wifi_mgr.parse_cli_args(["status", "--lang=en"])
+    assert (p_status.action, p_status.lang) == ("status", "en")
+
+    with pytest.raises(ValueError):
+        wifi_mgr.parse_cli_args(["--lang", "fr"])
+
+    # English messages in switch_main and apply_saved
+    sys_net = tmp_path / "net_en"
+    proc_root = tmp_path / "proc_en"
+    state_dir = tmp_path / "state_en"
+    proc_root.mkdir()
+    _create_mock_iface(sys_net, "wlan0", TEST_INTERNAL_MAC, "pci", phy_name="phy0")
+
+    def fake_run(args: list[str], timeout: int = 10):
+        if args[:3] == ["nmcli", "-t", "-f"]:
+            return 0, "wlan0:wifi:unmanaged:--:--\n", ""
+        if args[:2] == ["iw", "dev"] and args[-1] == "info":
+            return 0, "Interface wlan0\n\ttype managed\n", ""
+        return 0, "", ""
+
+    with patch.object(wifi_core, "run_cmd", side_effect=fake_run):
+        missing = wifi_core.switch_main(
+            "wlan1", sys_net=sys_net, proc_root=proc_root, state_dir=state_dir
+        )
+    assert missing.ok is False
+    assert "not found" in missing.message
+
+    _create_mock_iface(sys_net, "wlan1", TEST_EXTERNAL_MAC, "usb", phy_name="phy1")
+    _create_mock_proc(proc_root, 77777, "hostapd", ["hostapd"])
+    with patch.object(wifi_core, "run_cmd", side_effect=fake_run):
+        blocked = wifi_core.switch_main(
+            "wlan1", sys_net=sys_net, proc_root=proc_root, state_dir=state_dir
+        )
+    assert blocked.ok is False
+    assert "blocked" in blocked.message
+    assert "Use --force" in blocked.message
+
+    with (
+        patch.object(wifi_core, "run_cmd", side_effect=fake_run),
+        patch.object(wifi_core, "send_toast"),
+        patch.object(wifi_core, "REMOVE_SETTLE_SEC", 0),
+    ):
+        rm_res = wifi_core.apply_saved(
+            "remove", sys_net=sys_net, proc_root=proc_root, state_dir=state_dir
+        )
+    assert rm_res.ok is True
+    assert "Skipped (remove)" in rm_res.message
+

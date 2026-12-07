@@ -3,6 +3,7 @@
   "external_mac": "",
   "state_dir": "",
   "user": "",
+  "lang": "auto",
   "notify_backend": "auto",
   "extra_global_conflicts": [],
   "extra_monitor_conflicts": []

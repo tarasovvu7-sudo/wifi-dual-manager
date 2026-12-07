@@ -234,6 +234,7 @@ payload = {
     "external_mac": ext_mac,
     "state_dir": state_dir,
     "user": "" if user == "root" else user,
+    "lang": "auto",
     "notify_backend": "auto",
     "extra_global_conflicts": [],
     "extra_monitor_conflicts": [],

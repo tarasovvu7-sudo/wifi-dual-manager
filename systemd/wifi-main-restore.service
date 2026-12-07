@@ -1,0 +1,11 @@
+[Unit]
+Description=Restore saved main Wi-Fi adapter
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/wifi-dual-manager/wifi_mgr.py apply-saved --event boot
+
+[Install]
+WantedBy=multi-user.target

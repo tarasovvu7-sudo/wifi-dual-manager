@@ -1,0 +1,5 @@
+# Auto-apply saved main Wi-Fi adapter when an external USB Wi-Fi adapter appears as normal Wi-Fi
+ACTION=="add", SUBSYSTEM=="net", ENV{DEVTYPE}=="wlan", SUBSYSTEMS=="usb", ATTR{type}=="1", TAG+="systemd", ENV{SYSTEMD_WANTS}="wifi-main-hotplug@add.service"
+
+# Auto-fallback to internal Wi-Fi on physical USB device removal (never on virtual monitor iface removal)
+ACTION=="remove", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", RUN+="/usr/bin/systemctl start --no-block wifi-main-hotplug@remove.service"

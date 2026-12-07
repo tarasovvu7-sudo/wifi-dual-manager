@@ -1,0 +1,10 @@
+# Example systemd.link file to pin the external USB Wi-Fi interface name to wifi1.
+# Copy to /etc/systemd/network/10-wifi-external.link and replace PermanentMACAddress,
+# or run: sudo ./install-autohook.sh --with-link-names
+[Match]
+PermanentMACAddress=00:00:00:00:00:02
+Type=wlan
+OriginalName=wlan[0-9] wlan[0-9][0-9]
+
+[Link]
+Name=wifi1

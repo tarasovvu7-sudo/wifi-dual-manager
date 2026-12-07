@@ -1,0 +1,7 @@
+[Unit]
+Description=Apply saved main Wi-Fi adapter on USB %i event
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/wifi-dual-manager/wifi_mgr.py apply-saved --event %i

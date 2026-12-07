@@ -1,0 +1,10 @@
+# Example systemd.link file to pin the internal Wi-Fi interface name to wifi0.
+# Copy to /etc/systemd/network/10-wifi-internal.link and replace PermanentMACAddress,
+# or run: sudo ./install-autohook.sh --with-link-names
+[Match]
+PermanentMACAddress=00:00:00:00:00:01
+Type=wlan
+OriginalName=wlan[0-9] wlan[0-9][0-9]
+
+[Link]
+Name=wifi0
